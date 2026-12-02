@@ -1,45 +1,73 @@
-name: Python CI Pipeline
+name: Flask CI
+
 
 on:
   push:
     branches: [main]
-
   pull_request:
     branches: [main]
 
+
+permissions:
+  contents: read
+
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+
 jobs:
-  python-ci:
-    name: Python Test and Build
+  ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
 
     steps:
-      # 1. Get source code
-      - name: Checkout Code
+      - name: Check out code
         uses: actions/checkout@v4
 
-      # 2. Install Python
-      - name: Setup Python
+
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
-      # 3. Install dependencies
-      - name: Install Dependencies
+
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt build setuptools
+          pip install -r requirements.txt
+          pip install pytest
 
-      # 4. Run unit tests
-      - name: Run Unit Tests
-        run: python -m pytest -v
 
-      # 5. Check Python syntax
-      - name: Python Syntax Check
-        run: python -m compileall -q app.py tests
+      - name: Run unit tests
+        run: pytest -v
 
-      # 6. Build package and verify artifacts
-      - name: Build Application
+
+
+      - name: Run Build Verification Test
         run: |
-          python -m build
-          ls -la dist/
-          python -c "import pathlib; d = pathlib.Path('dist'); assert list(d.glob('*.whl')) and list(d.glob('*.tar.gz'))"
+           python app.py > app.log 2>&1 &
+           APP_PID=$!
+
+
+           for i in {1..30}; do
+             if curl -s http://127.0.0.1:5000/ > /dev/null; then
+               echo "Flask application started successfully!"
+               kill $APP_PID || true
+               exit 0
+             fi
+             sleep 1
+           done
+
+
+           echo "Application failed to start"
+           cat app.log
+           kill $APP_PID || true
+           exit 1
+
+
+      - name: Verify app starts
+        run: timeout 10 python app.py || [ $? -eq 124 ]
